@@ -133,7 +133,10 @@ const SLANG_MAP = {
   "فايل": "files", "كوتة": "gutta", "كوته": "gutta", "كوتابيركا": "gutta", "سيلر": "sealer",
   "شوفو": "shofu", "ميرور": "mirror", "صيني": "china", "ماني": "mani",
   "تبييض": "whitening whiteness", "اف جي ام": "fgm", "لكود دام": "dentto-dam",
-  "دنتو دام": "dentto-dam", "مودلنغ": "liquid", "لكود": "liquid", "سغنم": "signum"
+  "دنتو دام": "dentto-dam", "مودلنغ": "liquid", "لكود": "liquid", "سغنم": "signum",
+  "بروب": "probe", "تويزر": "tweezer", "سلايفا": "saliva", "ورق عض": "articulating paper",
+  "كتا بيركا": "g.p gutta", "كتة بيركا": "g.p gutta", "بيبر": "p.p paper", "بيرفكت": "perfect",
+  "كاريزما": "charisma", "فايل k": "k-files", "موف": "purple 25", "اندو": "endo"
 };
 
 // توحيد النص العربي والإملاء لرفع دقة مطابقة الذاكرة
@@ -157,10 +160,15 @@ function normalizeSlang(text) {
   return t.replace(/\s+/g, " ").trim();
 }
 
+function normalizeDigits(str) {
+  return String(str || "").replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
+}
+
 function extractQtyAndClean(line) {
-  const qtyMatch = line.match(/(?:^|\s)(\d+)(?:\s|$)/);
+  const normLine = normalizeDigits(line);
+  const qtyMatch = normLine.match(/(?:عدد\s*)?(\d+)\s*$/);
   const qty = qtyMatch ? parseInt(qtyMatch[1]) : 1;
-  const rawClean = line.replace(/(?:^|\s)\d+(?:\s|$)/g, " ").trim();
+  const rawClean = normLine.replace(/^\s*\d+\s*[\.\-\)]+/, "").replace(/(?:عدد\s*)?\d+\s*$/, "").trim();
   const cleanPhrase = normalizeKey(rawClean);
   return { qty, cleanPhrase, rawClean };
 }
@@ -275,25 +283,28 @@ async function runPricing() {
       // نجمع فقط أقرب المرشحين لكل طلب (بدل إرسال 1,226 مادة كلها)
       const candidateSet = new Set();
       pendingLines.forEach(p => {
-        getTopCandidates(p.cleanPhrase, 20).forEach(c => candidateSet.add(c.n));
+        getTopCandidates(p.cleanPhrase, 30).forEach(c => candidateSet.add(c.n));
       });
       // إذا لم تنجح الفلترة الأولية لطلب غريب، نضيف أشهر 60 مادة كاحتياط
-      if (candidateSet.size < 15) {
-        CATALOG.slice(0, 60).forEach(c => candidateSet.add(c.n));
+      if (candidateSet.size < 25) {
+        CATALOG.slice(0, 80).forEach(c => candidateSet.add(c.n));
       }
       const catalogNames = Array.from(candidateSet).join("\n");
-      const reqText = pendingLines.map(p => p.line).join("\n");
+      const reqText = pendingLines.map((p, i) => `[${i}] ${p.line}`).join("\n");
       const learnedExamples = Object.entries(LEARNED_MAP).slice(-15)
         .map(([k, v]) => `- "${k}" -> "${v}"`).join("\n");
 
       const prompt = `أنت خبير مبيعات مواد طب أسنان في شركة الثنايا (العراق).
-طابق كل سطر من طلبات الزبون مع الاسم الحرفي الدقيق من القائمة المختصرة أدناه فقط.
+طابق كل طلب (مرقم بـ [رقم]) مع الاسم الحرفي الدقيق من القائمة المختصرة أدناه فقط.
+انتبه:
+- كل طلب يجب أن يظهر في النتيجة بنفس الـ id الذي يبدأ به (من 0 إلى ${pendingLines.length - 1}).
+- لا تحذف أو تدمج أو تقسّم أي طلب.
 
 أمثلة من الذاكرة:
 ${learnedExamples}
 
 أعد JSON array فقط بدون أي شرح:
-[{"raw": "النص الأصلي", "matchedName": "الاسم الحرفي أو null", "qty": رقم}]
+[{"id": رقم_الطلب, "matchedName": "الاسم الحرفي أو null", "qty": رقم_الكمية}]
 
 المواد المرشحة:
 ${catalogNames}
@@ -317,7 +328,7 @@ ${reqText}`;
       const parsed = JSON.parse(rawJson.replace(/```json|```/g, "").trim());
 
       pendingLines.forEach((p, i) => {
-        const aiRes = parsed[i];
+        const aiRes = parsed.find(x => Number(x.id) === i) || parsed[i];
         const exactItem = aiRes ? CATALOG.find(c => c.n === aiRes.matchedName) : null;
         resultsMap[p.idx] = {
           raw: p.line,
